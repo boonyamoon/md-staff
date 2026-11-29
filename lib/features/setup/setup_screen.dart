@@ -266,6 +266,7 @@ class _TerminalStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final free = state.terminals.where((term) => !term.isPaired).toList();
+    final reserved = state.terminals.any((term) => term.assignedToMe);
     return Column(
       children: [
         Expanded(
@@ -286,20 +287,25 @@ class _TerminalStep extends StatelessWidget {
                   ),
                 )
               else ...[
-                _ChoiceCard(
-                  title: t('setup.autoTerminal'),
-                  // With none free, signing in still works: the server takes over the idlest one.
-                  subtitle: free.isEmpty ? t('setup.allTaken') : null,
-                  selected: state.selectedTerminalId == null,
-                  onTap: () => onSelectTerminal(null),
-                ),
-                const SizedBox(height: 10),
+                // A reserved terminal is the only one on offer, so the server has nothing to pick.
+                if (!reserved) ...[
+                  _ChoiceCard(
+                    title: t('setup.autoTerminal'),
+                    // With none free, signing in still works: the server takes over the idlest one.
+                    subtitle: free.isEmpty ? t('setup.allTaken') : null,
+                    selected: state.selectedTerminalId == null,
+                    onTap: () => onSelectTerminal(null),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 for (final terminal in state.terminals) ...[
                   _ChoiceCard(
                     title: '${terminal.terminalName} (${terminal.terminalCode})',
-                    subtitle: terminal.isPaired
-                        ? '${t('setup.terminalTaken')}${terminal.deviceName == null ? '' : ' • ${terminal.deviceName}'}'
-                        : t('setup.terminalFree'),
+                    subtitle: terminal.assignedToMe
+                        ? t('setup.terminalAssigned')
+                        : terminal.isPaired
+                            ? '${t('setup.terminalTaken')}${terminal.deviceName == null ? '' : ' • ${terminal.deviceName}'}'
+                            : t('setup.terminalFree'),
                     selected: state.selectedTerminalId == terminal.terminalId,
                     enabled: !terminal.isPaired,
                     onTap: () => onSelectTerminal(terminal.terminalId),

@@ -59,6 +59,7 @@ class PairingTerminal {
     required this.terminalName,
     required this.isPaired,
     this.deviceName,
+    this.assignedToMe = false,
   });
 
   final String terminalId;
@@ -67,12 +68,16 @@ class PairingTerminal {
   final bool isPaired;
   final String? deviceName;
 
+  /// Reserved for the account signing in: the only terminal it may use in this branch.
+  final bool assignedToMe;
+
   factory PairingTerminal.fromJson(Map<String, dynamic> json) => PairingTerminal(
         terminalId: asString(json['terminal_id']),
         terminalCode: asString(json['terminal_code']),
         terminalName: asString(json['terminal_name']),
         isPaired: asBool(json['is_paired']),
         deviceName: asStringOrNull(json['device_name']),
+        assignedToMe: asBool(json['assigned_to_me']),
       );
 }
 

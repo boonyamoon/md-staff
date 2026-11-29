@@ -7,12 +7,14 @@ import 'package:md_staff/core/providers.dart';
 import 'package:md_staff/core/storage/credential_store.dart';
 import 'package:md_staff/data/dto/setup_dto.dart';
 import 'package:md_staff/data/repositories/setup_repository.dart';
+import 'package:md_staff/features/setup/setup_controller.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'support/fakes.dart';
 
 class _MockSetupRepository extends Mock implements SetupRepository {}
 
+const _auto = 'ให้ระบบเลือกเครื่องที่ว่าง';
 const _taken = 'เครื่องนี้ถูกผูกกับอุปกรณ์อื่นแล้ว';
 const _allTaken = 'ไม่มีเครื่องว่าง ระบบจะใช้เครื่องที่ไม่ได้ใช้งานนานที่สุด และอุปกรณ์เดิมจะถูกออกจากระบบ';
 
@@ -85,7 +87,28 @@ void main() {
     expect(find.text(_allTaken), findsOneWidget);
     expect(find.text('ว่าง'), findsNothing);
     // Letting the server choose is still allowed.
+    expect(find.text(_auto), findsOneWidget);
     final finish = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'เข้าใช้งาน'));
     expect(finish.onPressed, isNotNull);
+  });
+
+  testWidgets('an account with a reserved terminal is offered that one only, already picked', (tester) async {
+    final mine = PairingTerminal.fromJson(const {
+      'terminal_id': 't3',
+      'terminal_code': 'S03',
+      'terminal_name': 'Handset 3',
+      'is_paired': false,
+      'device_name': null,
+      'assigned_to_me': true,
+    });
+
+    await openTerminalList(tester, [mine]);
+
+    expect(find.text(_auto), findsNothing);
+    expect(find.text('Handset 3 (S03)'), findsOneWidget);
+    expect(find.text('เครื่องที่กำหนดให้บัญชีนี้'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+    final container = ProviderScope.containerOf(tester.element(find.byType(MdStaffApp)));
+    expect(container.read(setupControllerProvider).selectedTerminalId, 't3');
   });
 }

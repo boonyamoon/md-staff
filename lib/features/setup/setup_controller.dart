@@ -179,10 +179,13 @@ class SetupController extends Notifier<SetupState> {
             staffBearer: token,
             branchId: branch.id,
           );
+      // An account with a reserved terminal has nothing to choose: it is picked already.
+      final own = terminals.where((terminal) => terminal.assignedToMe).firstOrNull;
       state = state.copyWith(
         step: SetupStep.terminal,
         terminals: terminals,
-        clearSelectedTerminal: true,
+        selectedTerminalId: own?.terminalId,
+        clearSelectedTerminal: own == null,
         clearFailure: true,
       );
     });
