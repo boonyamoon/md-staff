@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:md_staff/core/network/api_failure.dart';
 import 'package:md_staff/core/providers.dart';
 import 'package:md_staff/core/theme/app_theme.dart';
+import 'package:md_staff/data/dto/menu_catalog.dart';
 import 'package:md_staff/data/local/menu_store.dart';
 import 'package:md_staff/data/repositories/menu_repository.dart';
 import 'package:md_staff/features/bootstrap/session_controller.dart';
@@ -43,10 +44,128 @@ void main() {
     return c.read(menuCatalogProvider.notifier);
   }
 
-  Future<void> store({required Duration age}) => MenuStore(cache).save(
+  Future<void> store({required Duration age, Map<String, dynamic>? data}) => MenuStore(cache).save(
         testBranch,
-        StoredMenu(data: menuJson(), fetchedAt: now.subtract(age), etag: 'W/"1"'),
+        StoredMenu(data: data ?? menuJson(), fetchedAt: now.subtract(age), etag: 'W/"1"'),
       );
+
+  group('sub-categories', () {
+    MenuCatalog nested() => MenuCatalog.fromJson(nestedMenuJson());
+    List<String> names(MenuCatalog catalog, String? categoryId, [String search = '']) => [
+          for (final p in catalog.filter(categoryId: categoryId, search: search)) p.productName,
+        ];
+
+    test('are offered under their main category, not beside it', () {
+      final catalog = nested();
+
+      expect([for (final c in catalog.categories) c.id], ['food', 'drinks']);
+      expect([for (final c in catalog.subcategoriesOf('food')) c.id], ['noodles', 'rice']);
+      expect(catalog.subcategoriesOf('drinks'), isEmpty);
+      expect(catalog.mainCategoryOf('rice'), 'food');
+    });
+
+    test('a category lists what is under it too, in the shop’s order', () {
+      final catalog = nested();
+
+      expect(names(catalog, 'food'), ['Pad Thai', 'Set meal', 'Fried rice', 'Boat noodles']);
+      expect(names(catalog, 'noodles'), ['Pad Thai', 'Boat noodles']);
+      expect(names(catalog, 'rice'), ['Fried rice']);
+      expect(names(catalog, 'food', 'noodle'), ['Boat noodles']);
+      expect(names(catalog, 'rice', 'thai'), isEmpty);
+    });
+
+    test('a category with no chip, or gone from the menu, shows everything', () {
+      final catalog = nested();
+
+      for (final id in ['gone', 'soup']) {
+        expect(catalog.selectableCategory(id), isNull);
+        expect(names(catalog, id), hasLength(5));
+      }
+    });
+
+    test('a switched-off parent or a loop in the data leaves no chip, and no hang', () {
+      final catalog = MenuCatalog.fromJson({
+        'categories': [
+          {'id': 'orphan', 'category_name': 'Orphan', 'parent_category_id': 'off'},
+          {'id': 'a', 'category_name': 'A', 'parent_category_id': 'b'},
+          {'id': 'b', 'category_name': 'B', 'parent_category_id': 'a'},
+        ],
+        'products': [
+          {'id': 'x', 'product_name': 'X', 'category_id': 'a'},
+        ],
+      });
+
+      expect(catalog.categories, isEmpty);
+      expect(catalog.mainCategoryOf('orphan'), isNull);
+      expect(catalog.mainCategoryOf('a'), isNull);
+      expect(names(catalog, null), ['X']);
+    });
+
+    test('survive the sold-out check', () {
+      final catalog = nested().withUnavailable({'p3'});
+
+      expect(catalog.subcategoriesOf('food'), hasLength(2));
+      expect(catalog.filter(categoryId: 'rice').single.isAvailable, isFalse);
+    });
+
+    testWidgets('choosing a main category opens a second row for them', (tester) async {
+      await store(age: const Duration(hours: 1), data: nestedMenuJson());
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(() {
+        tester.view.reset();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides().cast(),
+          child: MaterialApp(theme: buildAppTheme(), home: const MenuScreen(floorItemId: 'f1')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> choose(Finder chip) async {
+        // The row scrolls; the test font is wide enough to push the last chips off the screen.
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+      }
+
+      Color? fill(String label) => tester
+          .widget<Material>(
+            find.ancestor(of: find.text(label), matching: find.byType(Material)).first,
+          )
+          .color;
+
+      expect(find.text('ทั้งหมด'), findsOneWidget);
+      expect(find.text('Noodles'), findsNothing);
+
+      await choose(find.text('Food'));
+      expect(find.text('ทั้งหมด'), findsNWidgets(2));
+      expect(find.text('Set meal'), findsOneWidget);
+      expect(find.text('Fried rice'), findsOneWidget);
+      expect(find.text('Thai tea'), findsNothing);
+      final chosen = fill('Food');
+
+      await choose(find.text('Rice'));
+      expect(find.text('Fried rice'), findsOneWidget);
+      expect(find.text('Set meal'), findsNothing);
+      // The main category stays marked above the sub-category.
+      expect(fill('Food'), chosen);
+      expect(fill('Drinks'), isNot(chosen));
+
+      // The second "All" is the whole of the main category.
+      await choose(find.text('ทั้งหมด').last);
+      expect(find.text('Set meal'), findsOneWidget);
+      expect(find.text('Thai tea'), findsNothing);
+
+      await choose(find.text('Drinks'));
+      expect(find.text('Noodles'), findsNothing);
+      expect(find.text('Thai tea'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   test('with no copy on the device, fetches and keeps one', () async {
     final c = container();

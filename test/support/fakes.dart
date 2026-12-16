@@ -117,6 +117,25 @@ Map<String, dynamic> menuJson() => {
       ],
     };
 
+/// A menu with sub-categories, the categories flat as the server sends them. Food holds Noodles and
+/// Rice, Noodles holds one level more (which gets no chip), and Drinks has nothing under it.
+Map<String, dynamic> nestedMenuJson() => {
+      'categories': [
+        {'id': 'food', 'category_name': 'Food'},
+        {'id': 'drinks', 'category_name': 'Drinks'},
+        {'id': 'noodles', 'category_name': 'Noodles', 'parent_category_id': 'food'},
+        {'id': 'rice', 'category_name': 'Rice', 'parent_category_id': 'food'},
+        {'id': 'soup', 'category_name': 'Soup', 'parent_category_id': 'noodles'},
+      ],
+      'products': [
+        _product('p1', 'Pad Thai', 'noodles'),
+        _product('p2', 'Set meal', 'food'),
+        _product('p3', 'Fried rice', 'rice'),
+        _product('p4', 'Boat noodles', 'soup'),
+        _product('p5', 'Thai tea', 'drinks'),
+      ],
+    };
+
 Map<String, dynamic> _product(
   String id,
   String name,

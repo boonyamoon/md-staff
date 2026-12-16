@@ -82,6 +82,10 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
     final menu = ref.watch(menuCatalogProvider);
     final filter = ref.watch(menuProvider);
     final table = ref.watch(activeTableProvider);
+    final selectedId = menu.catalog?.selectableCategory(filter.categoryId);
+    final mainId = menu.catalog?.mainCategoryOf(filter.categoryId);
+    final subcategories =
+        mainId == null ? const <MenuCategory>[] : menu.catalog!.subcategoriesOf(mainId);
 
     return TableExitListener(
       floorItemId: widget.floorItemId,
@@ -150,9 +154,18 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
                   children: [
                     _CategoryBar(
                       categories: menu.catalog!.categories,
-                      selectedId: filter.categoryId,
+                      selectedId: mainId,
                       t: t,
                     ),
+                    if (subcategories.isNotEmpty)
+                      _CategoryBar(
+                        // Another main category's row starts from its left end.
+                        key: ValueKey('sub-$mainId'),
+                        categories: subcategories,
+                        selectedId: selectedId,
+                        parentId: mainId,
+                        t: t,
+                      ),
                     const Divider(height: 1),
                     if (menu.failure != null)
                       StaleBanner(failure: menu.failure!, fetchedAt: menu.fetchedAt),
@@ -161,7 +174,7 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
                         onRefresh: () => ref.read(menuCatalogProvider.notifier).refresh(),
                         child: _ProductList(
                           // A new category starts at the top of its list.
-                          key: ValueKey(filter.categoryId),
+                          key: ValueKey(selectedId),
                           t: t,
                           onTap: _addProduct,
                         ),
@@ -242,32 +255,46 @@ class _SearchField extends StatelessWidget {
       );
 }
 
+/// One row of category chips: the main categories, or those under the main category [parentId].
 class _CategoryBar extends ConsumerWidget {
-  const _CategoryBar({required this.categories, required this.selectedId, required this.t});
+  const _CategoryBar({
+    super.key,
+    required this.categories,
+    required this.selectedId,
+    required this.t,
+    this.parentId,
+  });
 
   final List<MenuCategory> categories;
   final String? selectedId;
   final AppStrings t;
 
+  /// Null on the main row. It is what the row's leading "All" chooses.
+  final String? parentId;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (categories.isEmpty) return const SizedBox.shrink();
     final controller = ref.read(menuProvider.notifier);
+    final secondary = parentId != null;
     return SizedBox(
-      height: 56,
+      // The second row sits close under the first and is the smaller of the two.
+      height: secondary ? 44 : 56,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: EdgeInsets.fromLTRB(12, secondary ? 0 : 8, 12, 8),
         children: [
           _CategoryChip(
             label: t('menu.all'),
-            selected: selectedId == null,
-            onTap: () => controller.selectCategory(null),
+            selected: selectedId == parentId,
+            secondary: secondary,
+            onTap: () => controller.selectCategory(parentId),
           ),
           for (final category in categories)
             _CategoryChip(
               label: category.categoryName,
               selected: selectedId == category.id,
+              secondary: secondary,
               onTap: () => controller.selectCategory(category.id),
             ),
         ],
@@ -277,44 +304,62 @@ class _CategoryBar extends ConsumerWidget {
 }
 
 class _CategoryChip extends StatelessWidget {
-  const _CategoryChip({required this.label, required this.selected, required this.onTap});
+  const _CategoryChip({
+    required this.label,
+    required this.selected,
+    required this.secondary,
+    required this.onTap,
+  });
 
   final String label;
   final bool selected;
+
+  /// A sub-category: outlined when chosen rather than filled, so its main category stays the
+  /// stronger of the two.
+  final bool secondary;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: Material(
-          color: selected ? Theme.of(context).colorScheme.primary : MeedColors.card,
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final filled = selected && !secondary;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: filled ? scheme.primary : MeedColors.card,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          onTap: onTap,
           borderRadius: BorderRadius.circular(20),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(20),
-            child: Container(
-              // The bar fixes the capsule's height, so the label is centred in it rather than
-              // pushed down by vertical padding — which left no room for Thai vowel marks.
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: selected ? Theme.of(context).colorScheme.primary : MeedColors.line),
+          child: Container(
+            // The bar fixes the capsule's height, so the label is centred in it rather than
+            // pushed down by vertical padding — which left no room for Thai vowel marks.
+            alignment: Alignment.center,
+            padding: EdgeInsets.symmetric(horizontal: secondary ? 14 : 16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: selected ? scheme.primary : MeedColors.line,
+                width: selected && secondary ? 1.5 : 1,
               ),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                  height: 1.3,
-                  leadingDistribution: TextLeadingDistribution.even,
-                  color: selected ? Theme.of(context).colorScheme.onPrimary : MeedColors.ink,
-                ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: secondary ? 13.5 : 14.5,
+                fontWeight: FontWeight.w600,
+                height: 1.3,
+                leadingDistribution: TextLeadingDistribution.even,
+                color: filled
+                    ? scheme.onPrimary
+                    : (selected ? scheme.primaryStrong : MeedColors.ink),
               ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class _ProductList extends ConsumerWidget {
