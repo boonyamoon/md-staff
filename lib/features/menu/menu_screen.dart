@@ -1,14 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/fitted_amount.dart';
 import '../../core/widgets/product_thumb.dart';
+import '../../core/widgets/stale_banner.dart';
 import '../../core/widgets/states.dart';
 import '../../data/dto/menu_dto.dart';
 import '../../router/app_router.dart';
 import '../tables/active_table_controller.dart';
 import '../tables/table_exit_listener.dart';
+import '../zones/zones_controller.dart';
+import 'menu_catalog_controller.dart';
 import 'menu_controller.dart';
 import 'product_options_sheet.dart';
 
@@ -26,36 +32,38 @@ class MenuScreen extends ConsumerStatefulWidget {
 }
 
 class _MenuScreenState extends ConsumerState<MenuScreen> {
-  final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   bool _searching = false;
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
+    // Sold-out dishes are checked on the way in, when the last check is old — not on a timer.
+    Future.microtask(() {
+      if (mounted) {
+        unawaited(ref.read(menuCatalogProvider.notifier).refreshAvailabilityIfStale());
+      }
+    });
   }
 
   @override
   void dispose() {
-    _scrollController
-      ..removeListener(_onScroll)
-      ..dispose();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 320) {
-      ref.read(menuProvider.notifier).loadMore();
-    }
-  }
-
   /// Leaving the table gives its claim back, so the next waiter can take it at once.
   Future<void> _leaveTable() async {
+    final floor = ref.read(zonesProvider.notifier);
     await ref.read(activeTableProvider.notifier).close();
+    unawaited(floor.tableReleased(widget.floorItemId));
     if (mounted) AppRoutes.goZones(context);
+  }
+
+  void _closeSearch() {
+    setState(() => _searching = false);
+    _searchController.clear();
+    ref.read(menuProvider.notifier).search('');
   }
 
   Future<void> _addProduct(MenuProduct product) async {
@@ -71,7 +79,8 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
   @override
   Widget build(BuildContext context) {
     final t = ref.watch(stringsProvider);
-    final menu = ref.watch(menuProvider);
+    final menu = ref.watch(menuCatalogProvider);
+    final filter = ref.watch(menuProvider);
     final table = ref.watch(activeTableProvider);
 
     return TableExitListener(
@@ -89,17 +98,13 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
               icon: const Icon(Icons.arrow_back_rounded),
               onPressed: _leaveTable,
             ),
+            // The search box starts right after the back arrow and takes the width.
+            titleSpacing: _searching ? 0 : null,
             title: _searching
-                ? TextField(
+                ? _SearchField(
                     controller: _searchController,
-                    autofocus: true,
+                    hint: t('menu.searchPlaceholder'),
                     onChanged: ref.read(menuProvider.notifier).search,
-                    decoration: InputDecoration(
-                      hintText: t('menu.searchPlaceholder'),
-                      border: InputBorder.none,
-                      filled: false,
-                      contentPadding: EdgeInsets.zero,
-                    ),
                   )
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -113,50 +118,57 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
                         ),
                     ],
                   ),
-            actions: [
-              IconButton(
-                icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
-                onPressed: () {
-                  setState(() => _searching = !_searching);
-                  if (!_searching) {
-                    _searchController.clear();
-                    ref.read(menuProvider.notifier).search('');
-                  }
-                },
-              ),
-              IconButton(
-                tooltip: t('bill.title'),
-                icon: const Icon(Icons.receipt_long_outlined),
-                onPressed: () => AppRoutes.goBill(context, widget.floorItemId),
-              ),
-            ],
+            actions: _searching
+                ? [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: TextButton(onPressed: _closeSearch, child: Text(t('common.cancel'))),
+                    ),
+                  ]
+                : [
+                    IconButton(
+                      tooltip: t('common.search'),
+                      icon: const Icon(Icons.search_rounded),
+                      onPressed: () => setState(() => _searching = true),
+                    ),
+                    IconButton(
+                      tooltip: t('bill.title'),
+                      icon: const Icon(Icons.receipt_long_outlined),
+                      onPressed: () => AppRoutes.goBill(context, widget.floorItemId),
+                    ),
+                  ],
           ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                _CategoryBar(menu: menu, t: t),
-                const Divider(height: 1),
-                Expanded(
-                  child: switch (menu) {
-                    MenuState(loading: true, products: []) => const LoadingView(),
-                    MenuState(failure: final failure?, products: []) => ErrorView(
-                        failure: failure,
-                        retryLabel: t('common.retry'),
-                        onRetry: ref.read(menuProvider.notifier).load,
+          body: menu.catalog == null
+              ? (menu.failure != null && !menu.refreshing
+                  ? ErrorView(
+                      failure: menu.failure!,
+                      retryLabel: t('common.retry'),
+                      onRetry: () => ref.read(menuCatalogProvider.notifier).refresh(),
+                    )
+                  : const LoadingView())
+              : Column(
+                  children: [
+                    _CategoryBar(
+                      categories: menu.catalog!.categories,
+                      selectedId: filter.categoryId,
+                      t: t,
+                    ),
+                    const Divider(height: 1),
+                    if (menu.failure != null)
+                      StaleBanner(failure: menu.failure!, fetchedAt: menu.fetchedAt),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: () => ref.read(menuCatalogProvider.notifier).refresh(),
+                        child: _ProductList(
+                          // A new category starts at the top of its list.
+                          key: ValueKey(filter.categoryId),
+                          t: t,
+                          onTap: _addProduct,
+                        ),
                       ),
-                    MenuState(products: []) =>
-                      EmptyView(message: t('menu.empty'), icon: Icons.search_off_rounded),
-                    _ => _ProductList(
-                        menu: menu,
-                        t: t,
-                        scrollController: _scrollController,
-                        onTap: _addProduct,
-                      ),
-                  },
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
           bottomNavigationBar: table.cart.isEmpty
               ? null
               : _CartBar(
@@ -171,15 +183,75 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
   }
 }
 
-class _CategoryBar extends ConsumerWidget {
-  const _CategoryBar({required this.menu, required this.t});
+/// The menu's search box: a rounded, filled field with room around what is typed.
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.controller, required this.hint, required this.onChanged});
 
-  final MenuState menu;
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+
+  static const _shape = OutlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(22)),
+    borderSide: BorderSide(color: MeedColors.line),
+  );
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (context, value, _) => TextField(
+          controller: controller,
+          autofocus: true,
+          onChanged: onChanged,
+          textInputAction: TextInputAction.search,
+          textAlignVertical: TextAlignVertical.center,
+          // The line height leaves room for Thai vowel and tone marks.
+          style: const TextStyle(fontSize: 16, height: 1.3, color: MeedColors.ink),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(color: MeedColors.inkSoft),
+            isDense: true,
+            filled: true,
+            fillColor: MeedColors.surface,
+            // 40 high in the 56 bar, leaving 8 above and below.
+            contentPadding: const EdgeInsets.fromLTRB(2, 9, 14, 9),
+            prefixIcon: const Icon(Icons.search_rounded, size: 21, color: MeedColors.inkSoft),
+            prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: MaterialLocalizations.of(context).deleteButtonTooltip,
+                    icon: const Icon(Icons.cancel_rounded, size: 20, color: MeedColors.inkSoft),
+                    // Fitted to the field, whose height it must not stretch.
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                    style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    onPressed: () {
+                      controller.clear();
+                      onChanged('');
+                    },
+                  ),
+            suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+            border: _shape,
+            enabledBorder: _shape,
+            focusedBorder: _shape.copyWith(
+              borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.5),
+            ),
+          ),
+        ),
+      );
+}
+
+class _CategoryBar extends ConsumerWidget {
+  const _CategoryBar({required this.categories, required this.selectedId, required this.t});
+
+  final List<MenuCategory> categories;
+  final String? selectedId;
   final AppStrings t;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (menu.categories.isEmpty) return const SizedBox.shrink();
+    if (categories.isEmpty) return const SizedBox.shrink();
     final controller = ref.read(menuProvider.notifier);
     return SizedBox(
       height: 56,
@@ -189,13 +261,13 @@ class _CategoryBar extends ConsumerWidget {
         children: [
           _CategoryChip(
             label: t('menu.all'),
-            selected: menu.categoryId == null,
+            selected: selectedId == null,
             onTap: () => controller.selectCategory(null),
           ),
-          for (final category in menu.categories)
+          for (final category in categories)
             _CategoryChip(
               label: category.categoryName,
-              selected: menu.categoryId == category.id,
+              selected: selectedId == category.id,
               onTap: () => controller.selectCategory(category.id),
             ),
         ],
@@ -215,23 +287,28 @@ class _CategoryChip extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(right: 8),
         child: Material(
-          color: selected ? MeedColors.brand : MeedColors.card,
+          color: selected ? Theme.of(context).colorScheme.primary : MeedColors.card,
           borderRadius: BorderRadius.circular(20),
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(20),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              // The bar fixes the capsule's height, so the label is centred in it rather than
+              // pushed down by vertical padding — which left no room for Thai vowel marks.
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: selected ? MeedColors.brand : MeedColors.line),
+                border: Border.all(color: selected ? Theme.of(context).colorScheme.primary : MeedColors.line),
               ),
               child: Text(
                 label,
                 style: TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w600,
-                  color: selected ? Colors.white : MeedColors.ink,
+                  height: 1.3,
+                  leadingDistribution: TextLeadingDistribution.even,
+                  color: selected ? Theme.of(context).colorScheme.onPrimary : MeedColors.ink,
                 ),
               ),
             ),
@@ -240,36 +317,41 @@ class _CategoryChip extends StatelessWidget {
       );
 }
 
-class _ProductList extends StatelessWidget {
-  const _ProductList({
-    required this.menu,
-    required this.t,
-    required this.scrollController,
-    required this.onTap,
-  });
+class _ProductList extends ConsumerWidget {
+  const _ProductList({super.key, required this.t, required this.onTap});
 
-  final MenuState menu;
   final AppStrings t;
-  final ScrollController scrollController;
   final ValueChanged<MenuProduct> onTap;
 
   @override
-  Widget build(BuildContext context) => ListView.separated(
-        controller: scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        itemCount: menu.products.length + (menu.loadingMore ? 1 : 0),
-        separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (context, index) {
-          if (index >= menu.products.length) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
-          final product = menu.products[index];
-          return _ProductRow(product: product, t: t, onTap: () => onTap(product));
-        },
+  Widget build(BuildContext context, WidgetRef ref) {
+    final products = ref.watch(visibleProductsProvider);
+    if (products.isEmpty) {
+      // Still scrollable, so it can be pulled down to ask the server again.
+      return CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: EmptyView(message: t('menu.empty'), icon: Icons.search_off_rounded),
+          ),
+        ],
       );
+    }
+    return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(),
+      // The list runs to the bottom edge, under the home indicator; the inset is added to the
+      // scroll padding so the last product can still be scrolled clear of it. It is zero while
+      // the cart bar is showing, which takes that space itself.
+      padding: EdgeInsets.fromLTRB(16, 12, 16, 20 + MediaQuery.paddingOf(context).bottom),
+      itemCount: products.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final product = products[index];
+        return _ProductRow(product: product, t: t, onTap: () => onTap(product));
+      },
+    );
+  }
 }
 
 class _ProductRow extends StatelessWidget {
@@ -306,23 +388,36 @@ class _ProductRow extends StatelessWidget {
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 4),
-                      Row(
+                      // "Sold out" drops below the price where there is no room beside it.
+                      Wrap(
+                        spacing: 10,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                            t.money(price),
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: MeedColors.brandDark,
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text.rich(
+                              TextSpan(
+                                text: t.money(price),
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: Theme.of(context).colorScheme.primaryStrong,
+                                ),
+                                children: [
+                                  if (product.hasMultipleSkus)
+                                    const TextSpan(
+                                      text: ' +',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w400,
+                                        color: MeedColors.inkSoft,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              maxLines: 1,
                             ),
                           ),
-                          if (product.hasMultipleSkus)
-                            const Text(
-                              ' +',
-                              style: TextStyle(fontSize: 15, color: MeedColors.inkSoft),
-                            ),
-                          if (soldOut) ...[
-                            const SizedBox(width: 10),
+                          if (soldOut)
                             Text(
                               t('menu.soldOut'),
                               style: const TextStyle(
@@ -331,7 +426,6 @@ class _ProductRow extends StatelessWidget {
                                 color: MeedColors.danger,
                               ),
                             ),
-                          ],
                         ],
                       ),
                     ],
@@ -339,7 +433,7 @@ class _ProductRow extends StatelessWidget {
                 ),
                 Icon(
                   product.needsChoices ? Icons.tune_rounded : Icons.add_circle_outline_rounded,
-                  color: soldOut ? MeedColors.line : MeedColors.brand,
+                  color: soldOut ? MeedColors.line : Theme.of(context).colorScheme.primary,
                 ),
               ],
             ),
@@ -370,12 +464,17 @@ class _CartBar extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: FilledButton(
             onPressed: onTap,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('${t('cart.title')} · $itemCount ${t('common.items')}'),
-                Text(t.money(total)),
-              ],
+            // The total takes its own line where it does not fit beside the title.
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 12,
+                children: [
+                  Text('${t('cart.title')} · $itemCount ${t('common.items')}'),
+                  FittedAmount(t.money(total)),
+                ],
+              ),
             ),
           ),
         ),

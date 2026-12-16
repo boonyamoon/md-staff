@@ -105,14 +105,15 @@ class SetupController extends Notifier<SetupState> {
   @override
   SetupState build() {
     ref.onDispose(() => _staffToken = null);
-    // Prefill the device name with the phone's own model; a manager can rename it.
+    // Prefill the device name with the phone's own model; a manager can rename it. When the form
+    // is being started over after a sign-out, the name is already known.
     ref.listen(deviceNameProvider, (previous, next) {
       final name = next.value;
       if (name != null && state.deviceName.isEmpty) {
         state = state.copyWith(deviceName: name);
       }
-    }, fireImmediately: true);
-    return const SetupState();
+    });
+    return SetupState(deviceName: ref.read(deviceNameProvider).value ?? '');
   }
 
   void emailChanged(String value) => state = state.copyWith(
@@ -178,10 +179,13 @@ class SetupController extends Notifier<SetupState> {
             staffBearer: token,
             branchId: branch.id,
           );
+      // An account with a reserved terminal has nothing to choose: it is picked already.
+      final own = terminals.where((terminal) => terminal.assignedToMe).firstOrNull;
       state = state.copyWith(
         step: SetupStep.terminal,
         terminals: terminals,
-        clearSelectedTerminal: true,
+        selectedTerminalId: own?.terminalId,
+        clearSelectedTerminal: own == null,
         clearFailure: true,
       );
     });
@@ -201,6 +205,7 @@ class SetupController extends Notifier<SetupState> {
             deviceName: state.deviceName,
             appVersion: version,
             terminalId: state.selectedTerminalId,
+            themeColor: branch.themeColor,
           );
       // Nothing on this handset needs the staff JWT again.
       _staffToken = null;

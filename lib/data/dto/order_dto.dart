@@ -56,9 +56,10 @@ class OrderLine {
   final bool isCancelled;
   final List<OrderLineOption> options;
 
-  String get optionsLabel => options
-      .map((o) => o.quantity > 1 ? 'x${o.quantity} ${o.optionName}' : o.optionName)
-      .join(' • ');
+  /// Whether this dish can still be called served: the kitchen has been asked for it and it has
+  /// not been brought out yet. Any stage on the way counts, since a branch without a kitchen screen
+  /// never moves a dish past SENT.
+  bool get canBeServed => const {'SENT', 'PREPARING', 'READY'}.contains(kitchenStatus?.toUpperCase());
 
   factory OrderLine.fromJson(Map<String, dynamic> json) => OrderLine(
         orderItemId: asString(json['order_item_id']),
@@ -138,6 +139,8 @@ class TableSessionDetail {
     required this.openedAt,
     this.guestCount = 1,
     this.currentRound = 0,
+    this.primaryFloorItemId,
+    this.tables = const <TableRef>[],
   });
 
   final String sessionId;
@@ -145,6 +148,10 @@ class TableSessionDetail {
   final String openedAt;
   final int guestCount;
   final int currentRound;
+  final String? primaryFloorItemId;
+
+  /// Every table the party sits at, the primary first. Empty from a server that does not say.
+  final List<TableRef> tables;
 
   bool get isPendingPayment => status == 'PENDING_PAYMENT';
 
@@ -154,6 +161,8 @@ class TableSessionDetail {
         openedAt: asString(json['opened_at']),
         guestCount: asInt(json['guest_count'], fallback: 1),
         currentRound: asInt(json['current_round']),
+        primaryFloorItemId: asStringOrNull(json['primary_floor_item_id']),
+        tables: asList(json['tables'], TableRef.fromJson),
       );
 }
 

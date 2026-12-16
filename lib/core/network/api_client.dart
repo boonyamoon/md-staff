@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../config/app_config.dart';
 import '../storage/credential_store.dart';
 import 'api_failure.dart';
+import 'api_logger.dart';
 
 /// Why the handset had to go back to the sign-in screen.
 enum SessionEvent {
@@ -42,6 +43,9 @@ class ApiClient {
     _dio.interceptors.add(
       InterceptorsWrapper(onRequest: _onRequest, onError: _onError),
     );
+    // After the token interceptor on the way out (so the log shows the real call, with its masked
+    // Authorization) and after its error handling on the way back. Silent outside debug builds.
+    _dio.interceptors.add(ApiLogger());
   }
 
   final Dio _dio;
@@ -175,6 +179,33 @@ class ApiClient {
             options: _options(staffBearer: staffBearer),
           ));
 
+  /// A GET that sends the ETag of the copy already held, so an unchanged answer costs a few bytes
+  /// instead of the whole body.
+  Future<ConditionalResponse> getIfChanged(String path, {String? etag}) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        path,
+        options: Options(
+          headers: etag == null ? null : {'If-None-Match': etag},
+          validateStatus: (status) =>
+              status != null && ((status >= 200 && status < 300) || status == 304),
+        ),
+      );
+      if (response.statusCode == 304) return ConditionalResponse(etag: etag);
+      final body = response.data;
+      if (body is Map<Object?, Object?>) {
+        return ConditionalResponse(
+          body: Map<String, dynamic>.from(body),
+          etag: response.headers.value('etag'),
+        );
+      }
+      throw const ApiFailure(code: 'MALFORMED_RESPONSE', message: 'Unexpected answer from the server');
+    } on DioException catch (error) {
+      final inner = error.error;
+      throw inner is ApiFailure ? inner : ApiFailure.fromDio(error);
+    }
+  }
+
   Future<Map<String, dynamic>> post(
     String path, {
     Object? body,
@@ -185,6 +216,17 @@ class ApiClient {
             path,
             data: body,
             options: _options(staffBearer: staffBearer, headers: headers),
+          ));
+
+  Future<Map<String, dynamic>> patch(
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+  }) =>
+      _send(() => _dio.patch<dynamic>(
+            path,
+            data: body,
+            options: _options(headers: headers),
           ));
 
   Options _options({String? staffBearer, Map<String, String>? headers}) {
@@ -206,6 +248,17 @@ class ApiClient {
       throw inner is ApiFailure ? inner : ApiFailure.fromDio(error);
     }
   }
+}
+
+/// What [ApiClient.getIfChanged] got back.
+class ConditionalResponse {
+  const ConditionalResponse({this.body, this.etag});
+
+  /// Null when the server answered 304: the copy already held is still current.
+  final Map<String, dynamic>? body;
+  final String? etag;
+
+  bool get notModified => body == null;
 }
 
 /// Unwraps the `{ success, data }` envelope the staff-app endpoints answer with.

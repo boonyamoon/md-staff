@@ -21,6 +21,8 @@
 - **พิมพ์ออเดอร์อัตโนมัติที่ POS:** ออเดอร์ที่ส่งจากแอปนี้สร้าง kitchen print job บนเซิร์ฟเวอร์
   เครื่อง POS ที่เฝ้าอยู่จะ claim แล้วพิมพ์ให้เอง แอปนี้ไม่ต่อเครื่องพิมพ์เลย
 - **ดูบิล:** เห็นรายการที่สั่งแล้วแยกตามรอบ พร้อมยอดสุทธิ แต่ยกเลิก/ลดราคา/รับเงิน ทำที่ POS
+- **เสิร์ฟแล้ว:** ในหน้ารายการที่สั่ง กดได้ทีละรายการหรือทั้งรอบ (ถามยืนยันก่อน) ตั้งแต่
+  "ส่งเข้าครัวแล้ว" เพราะบางร้านไม่มีจอครัว ไม่ต้องถือสิทธิ์โต๊ะ และเปลี่ยนกลับไม่ได้
 - **ภาษา:** ไทยและอังกฤษ
 - **รองรับเฉพาะมือถือแนวตั้ง** iPhone และ Android (ล็อกไว้ทั้งใน manifest, Info.plist และใน `main.dart`)
 
@@ -31,7 +33,7 @@
 | Flutter | 3.38.x (Dart 3.10) |
 | Android SDK | Platform 34 ขึ้นไป (`flutter doctor` จะบอกถ้ายังขาด) |
 | Xcode | 15 ขึ้นไป สำหรับ build iOS |
-| เครื่องที่รันแอป | iOS 13+ หรือ Android 7.0 (API 24) ขึ้นไป |
+| เครื่องที่รันแอป | iPhone ที่ใช้ iOS 15+ หรือ Android 7.0 (API 24) ขึ้นไป |
 | สิทธิ์พนักงาน | `user_staff.allow_staff_login = true` (ค่า default เป็น `false`) หรือเป็น super admin |
 
 โปรเจกต์นี้ **ไม่ใช้ build_runner หรือ codegen** โคลนแล้ว `flutter pub get` แล้วรันได้เลย
@@ -74,7 +76,57 @@ flutter build apk --release --dart-define=API_BASE_URL=https://api.meedeepos.com
 flutter build ipa --release --dart-define=API_BASE_URL=https://api.meedeepos.com/
 ```
 
-ยังไม่ได้ตั้งค่า signing (keystore / provisioning profile) — ต้องทำก่อนปล่อยจริง
+ก่อน build ต้องตั้งค่า signing ตามหัวข้อถัดไป และเลขหลัง `+` ของ `version` ใน `pubspec.yaml`
+ต้องเพิ่มทุกครั้งที่อัปขึ้นสโตร์
+
+## Signing
+
+### Android
+
+ตัว release sign ด้วย **upload key** ที่ระบุใน `android/key.properties` ตั้งค่าครั้งเดียวต่อเครื่องที่ใช้ build
+
+1. สร้าง keystore (ครั้งแรกครั้งเดียวของทั้งทีม เครื่องอื่นให้ใช้ไฟล์เดิม)
+
+   ```sh
+   mkdir -p ~/keys
+   keytool -genkey -v -keystore ~/keys/md-staff-upload.jks \
+     -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   ```
+
+2. สร้างไฟล์ `android/key.properties`
+
+   ```properties
+   storePassword=<รหัสผ่านของ keystore>
+   keyPassword=<รหัสผ่านเดียวกัน>
+   keyAlias=upload
+   storeFile=/Users/<ชื่อผู้ใช้>/keys/md-staff-upload.jks
+   ```
+
+   `storeFile` ต้องเป็น path เต็ม เพราะ Gradle ไม่แปลง `~` ให้
+
+3. build แล้วตรวจว่าใช้ key ถูกตัว
+
+   ```sh
+   flutter build appbundle --release --dart-define=API_BASE_URL=https://api.meedeepos.com/
+   keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab
+   ```
+
+   ช่อง `Owner` ต้องเป็นชื่อที่กรอกตอนสร้าง keystore ถ้าเป็น `CN=Android Debug` แปลว่าไม่พบ
+   `key.properties`
+
+ข้อควรรู้
+
+- `key.properties` และไฟล์ `.jks` ถูกกันไว้ใน `android/.gitignore` **ห้าม commit** และให้สำรอง
+  keystore กับรหัสผ่านไว้นอกเครื่อง เช่น ใน password manager
+- ถ้าไม่มี `key.properties` ตัว release จะ sign ด้วย debug key รันทดสอบได้ แต่ Google Play ไม่รับ
+- บน Google Play ใช้ **Play App Signing**: Google เก็บ key ของแอปจริง key นี้ใช้แค่ตอนอัป
+  ถ้าหายขอรีเซ็ตใน Play Console ได้
+- ถ้าแจก APK ให้ติดตั้งเองโดยไม่ผ่าน Play key นี้คือ key ของแอปจริง **ถ้าหายจะอัปเดตแอปเดิมไม่ได้**
+- เครื่องที่ติดตั้งตัว debug ไว้ ต้องลบแอปก่อนติดตั้งตัว release
+
+### iOS
+
+ตั้งค่าใน Xcode: เลือก team และ provisioning profile ของ `com.meedee.staff` แล้ว Archive
 
 ## เริ่มใช้งานเครื่องใหม่
 
@@ -148,7 +200,7 @@ lib/
 |---|---|
 | staff JWT (ตอนเข้าสู่ระบบ อยู่ในหน่วยความจำเท่านั้น) | `POST /api/v1/auth/login`, `GET /api/v1/branches-access/snapshot?platform=staff_app`, `GET /api/v1/staff-app/pairing/terminals`, `POST /api/v1/staff-app/login` |
 | refresh token (อยู่ใน body ไม่มี bearer) | `POST /api/v1/staff-app/token/refresh` |
-| access token | `GET /session`, `POST /logout`, `GET /config`, `GET /zones`, `GET /tables/:id`, `POST /tables/:id/claim`, `POST /tables/:id/claim/renew`, `POST /tables/:id/claim/release`, `POST /tables/:id/orders`, `GET /menu/*` |
+| access token | `GET /session`, `POST /logout`, `GET /config`, `GET /zones`, `GET /tables/:id`, `POST /tables/:id/claim`, `POST /tables/:id/claim/renew`, `POST /tables/:id/claim/release`, `POST /tables/:id/orders`, `POST /tables/:id/served`, `GET /menu/*` |
 
 `POST /api/v1/staff-app/login` ผูกเครื่อง**และ**ออก token ในขั้นเดียว
 

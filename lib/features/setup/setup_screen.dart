@@ -143,7 +143,7 @@ class _LoginStep extends StatelessWidget {
   Widget build(BuildContext context) => ListView(
         padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
         children: [
-          const Icon(Icons.phone_iphone_rounded, size: 56, color: MeedColors.brand),
+          Icon(Icons.phone_iphone_rounded, size: 56, color: Theme.of(context).colorScheme.primary),
           const SizedBox(height: 16),
           Text(
             t('setup.intro'),
@@ -177,7 +177,7 @@ class _LoginStep extends StatelessWidget {
           ],
           if (state.failure != null) ...[
             const SizedBox(height: 10),
-            _FailureText(message: state.failure!.message),
+            _FailureText(message: t.failure(state.failure!)),
           ],
           const SizedBox(height: 24),
           FilledButton(
@@ -233,7 +233,7 @@ class _BranchStep extends StatelessWidget {
           if (state.failure != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: _FailureText(message: state.failure!.message),
+              child: _FailureText(message: t.failure(state.failure!)),
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -266,6 +266,7 @@ class _TerminalStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final free = state.terminals.where((term) => !term.isPaired).toList();
+    final reserved = state.terminals.any((term) => term.assignedToMe);
     return Column(
       children: [
         Expanded(
@@ -286,19 +287,25 @@ class _TerminalStep extends StatelessWidget {
                   ),
                 )
               else ...[
-                _ChoiceCard(
-                  title: t('setup.autoTerminal'),
-                  subtitle: free.isEmpty ? t('setup.noTerminal') : null,
-                  selected: state.selectedTerminalId == null,
-                  onTap: () => onSelectTerminal(null),
-                ),
-                const SizedBox(height: 10),
+                // A reserved terminal is the only one on offer, so the server has nothing to pick.
+                if (!reserved) ...[
+                  _ChoiceCard(
+                    title: t('setup.autoTerminal'),
+                    // With none free, signing in still works: the server takes over the idlest one.
+                    subtitle: free.isEmpty ? t('setup.allTaken') : null,
+                    selected: state.selectedTerminalId == null,
+                    onTap: () => onSelectTerminal(null),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 for (final terminal in state.terminals) ...[
                   _ChoiceCard(
                     title: '${terminal.terminalName} (${terminal.terminalCode})',
-                    subtitle: terminal.isPaired
-                        ? '${t('setup.terminalTaken')}${terminal.deviceName == null ? '' : ' • ${terminal.deviceName}'}'
-                        : null,
+                    subtitle: terminal.assignedToMe
+                        ? t('setup.terminalAssigned')
+                        : terminal.isPaired
+                            ? '${t('setup.terminalTaken')}${terminal.deviceName == null ? '' : ' • ${terminal.deviceName}'}'
+                            : t('setup.terminalFree'),
                     selected: state.selectedTerminalId == terminal.terminalId,
                     enabled: !terminal.isPaired,
                     onTap: () => onSelectTerminal(terminal.terminalId),
@@ -319,7 +326,7 @@ class _TerminalStep extends StatelessWidget {
         if (state.failure != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: _FailureText(message: state.failure!.message),
+            child: _FailureText(message: t.failure(state.failure!)),
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -352,7 +359,7 @@ class _ChoiceCard extends StatelessWidget {
   Widget build(BuildContext context) => Opacity(
         opacity: enabled ? 1 : 0.5,
         child: Material(
-          color: selected ? MeedColors.tableMine : MeedColors.card,
+          color: selected ? Theme.of(context).colorScheme.primaryTint : MeedColors.card,
           borderRadius: BorderRadius.circular(14),
           child: InkWell(
             onTap: enabled ? onTap : null,
@@ -362,7 +369,7 @@ class _ChoiceCard extends StatelessWidget {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: selected ? MeedColors.brand : MeedColors.line,
+                  color: selected ? Theme.of(context).colorScheme.primary : MeedColors.line,
                   width: selected ? 2 : 1,
                 ),
               ),
@@ -387,7 +394,7 @@ class _ChoiceCard extends StatelessWidget {
                     ),
                   ),
                   if (selected)
-                    const Icon(Icons.check_circle_rounded, color: MeedColors.brand),
+                    Icon(Icons.check_circle_rounded, color: Theme.of(context).colorScheme.primary),
                 ],
               ),
             ),
